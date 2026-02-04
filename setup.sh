@@ -1,7 +1,7 @@
 #!/bin/bash
 
 #===============================================================================
-# Claude Code VPS Setup Script v1.0
+# Claude Code VPS Setup Script v1.0.1
 # For Ubuntu 24.04 LTS
 # 
 # Quick install:
@@ -26,7 +26,7 @@ print_error() { echo -e "${RED}[ERROR]${NC} $1"; }
 clear
 echo -e "${CYAN}"
 echo "╔═══════════════════════════════════════════════════════════════╗"
-echo "║           Claude Code VPS Setup Script v1.0                   ║"
+echo "║           Claude Code VPS Setup Script v1.0.1                 ║"
 echo "║           Ubuntu 24.04 LTS - Interactive                      ║"
 echo "╚═══════════════════════════════════════════════════════════════╝"
 echo -e "${NC}"
@@ -96,7 +96,7 @@ read -p "$(echo -e ${CYAN}Install pnpm? [Y/n]: ${NC})" INSTALL_PNPM
 INSTALL_PNPM=${INSTALL_PNPM:-Y}
 
 # System update?
-read -p "$(echo -e ${CYAN}Update & upgrade system packages? [Y/n]: ${NC})" DO_UPDATE
+read -p "$(echo -e ${CYAN}Update and upgrade system packages? [Y/n]: ${NC})" DO_UPDATE
 DO_UPDATE=${DO_UPDATE:-Y}
 
 # Confirmation
@@ -129,8 +129,8 @@ echo ""
 #===============================================================================
 if [[ "$DO_UPDATE" =~ ^[Yy]$ ]]; then
     print_step "Updating and upgrading system packages..."
-    apt update -y
-    apt upgrade -y
+    apt-get update -y
+    apt-get upgrade -y
     print_success "System updated and upgraded"
 else
     print_warning "Skipping system update"
@@ -190,27 +190,14 @@ print_success "Development tools installed"
 #===============================================================================
 print_step "Configuring npm and installing Claude Code for '$USERNAME'..."
 
-INSTALL_PNPM_FLAG="$INSTALL_PNPM"
-API_KEY_VALUE="$API_KEY"
+USER_HOME="/home/$USERNAME"
 
-USER_HOME=$(eval echo ~$USERNAME)
+# Create npm global directory
+su - "$USERNAME" -c "mkdir -p ~/.npm-global"
+su - "$USERNAME" -c "npm config set prefix '~/.npm-global'"
 
-USER_SETUP_SCRIPT=$(mktemp)
-cat > "$USER_SETUP_SCRIPT" << USERSCRIPT
-#!/bin/bash
-set -e
-
-GREEN='\033[0;32m'
-BLUE='\033[0;34m'
-NC='\033[0m'
-
-echo -e "\${BLUE}[USER SETUP]\${NC} Configuring npm global directory..."
-
-mkdir -p ~/.npm-global
-npm config set prefix '~/.npm-global'
-
-# Setup .bashrc
-cat >> ~/.bashrc << 'BASHRC'
+# Add to bashrc
+su - "$USERNAME" -c "cat >> ~/.bashrc << 'BASHRCEOF'
 
 # npm global packages
 export PATH=~/.npm-global/bin:\$PATH
@@ -222,34 +209,27 @@ alias ccr='claude /resume'
 
 # Start in projects folder
 cd ~/projects 2>/dev/null || true
-BASHRC
+BASHRCEOF"
 
 # Add API key if provided
-if [ -n "$API_KEY_VALUE" ]; then
-    echo "" >> ~/.bashrc
-    echo "# Anthropic API Key" >> ~/.bashrc
-    echo "export ANTHROPIC_API_KEY=\"$API_KEY_VALUE\"" >> ~/.bashrc
+if [ -n "$API_KEY" ]; then
+    su - "$USERNAME" -c "echo '' >> ~/.bashrc"
+    su - "$USERNAME" -c "echo '# Anthropic API Key' >> ~/.bashrc"
+    su - "$USERNAME" -c "echo 'export ANTHROPIC_API_KEY=\"$API_KEY\"' >> ~/.bashrc"
 fi
 
-export PATH=~/.npm-global/bin:\$PATH
+# Install Claude Code
+print_step "Installing Claude Code (this may take a moment)..."
+su - "$USERNAME" -c "export PATH=~/.npm-global/bin:\$PATH && npm install -g @anthropic-ai/claude-code"
 
-echo -e "\${BLUE}[USER SETUP]\${NC} Installing Claude Code..."
-npm install -g @anthropic-ai/claude-code
-
-if [[ "$INSTALL_PNPM_FLAG" =~ ^[Yy]$ ]]; then
-    echo -e "\${BLUE}[USER SETUP]\${NC} Installing pnpm..."
-    npm install -g pnpm
+# Install pnpm if requested
+if [[ "$INSTALL_PNPM" =~ ^[Yy]$ ]]; then
+    print_step "Installing pnpm..."
+    su - "$USERNAME" -c "export PATH=~/.npm-global/bin:\$PATH && npm install -g pnpm"
 fi
 
-echo -e "\${BLUE}[USER SETUP]\${NC} Creating projects directory..."
-mkdir -p ~/projects
-
-echo -e "\${GREEN}[USER SETUP]\${NC} User configuration complete!"
-USERSCRIPT
-
-chmod +x "$USER_SETUP_SCRIPT"
-su - "$USERNAME" -c "bash $USER_SETUP_SCRIPT"
-rm "$USER_SETUP_SCRIPT"
+# Create projects directory
+su - "$USERNAME" -c "mkdir -p ~/projects"
 
 print_success "Claude Code installed for '$USERNAME'"
 
@@ -300,12 +280,14 @@ echo -e "${YELLOW}Installed:${NC}"
 echo -e "  Node.js:         ${GREEN}$NODE_VER${NC}"
 echo -e "  npm:             ${GREEN}$NPM_VER${NC}"
 echo -e "  Claude Code:     ${GREEN}$CLAUDE_VER${NC}"
-[[ "$INSTALL_PNPM_FLAG" =~ ^[Yy]$ ]] && echo -e "  pnpm:            ${GREEN}installed${NC}"
+if [[ "$INSTALL_PNPM" =~ ^[Yy]$ ]]; then
+    echo -e "  pnpm:            ${GREEN}installed${NC}"
+fi
 echo ""
 echo -e "${YELLOW}API Key:${NC}"
-if [ -n "$API_KEY_VALUE" ]; then
+if [ -n "$API_KEY" ]; then
     echo -e "  Status:          ${GREEN}Configured in ~/.bashrc${NC}"
-    echo -e "  Key:             ${GREEN}${API_KEY_VALUE:0:10}...${API_KEY_VALUE: -4}${NC}"
+    echo -e "  Key:             ${GREEN}${API_KEY:0:10}...${API_KEY: -4}${NC}"
 else
     echo -e "  Status:          ${YELLOW}Not set - authenticate on first run${NC}"
 fi
@@ -335,7 +317,7 @@ echo -e "  ${GREEN}cc${NC}   = claude"
 echo -e "  ${GREEN}ccb${NC}  = claude --dangerously-skip-permissions"
 echo -e "  ${GREEN}ccr${NC}  = claude /resume"
 echo ""
-if [ -z "$API_KEY_VALUE" ]; then
+if [ -z "$API_KEY" ]; then
     echo -e "${YELLOW}First-time Authentication:${NC}"
     echo -e "  Run 'claude' and it will show a URL to authenticate in browser."
     echo -e "  Or set API key: ${CYAN}export ANTHROPIC_API_KEY=your_key${NC}"
